@@ -5,7 +5,23 @@ export type EntryRow = {
   status: string
   pending: boolean
   abnormal: boolean
-  [field: string]: string | number | boolean
+  [field: string]: unknown
+}
+
+export type RoutingDecision = {
+  来件渠道: string
+  原始分: number | null
+  校准分: number | null
+  送入门槛: number | null
+  是否低于门槛: boolean | null
+  分流去向: string
+  校准规则: string
+  校准配置编号: string
+  校准配置名称: string
+  阈值配置编号: string
+  阈值配置名称: string
+  配套状态: string
+  判定说明: string
 }
 
 export type ModuleMeta = {
@@ -31,6 +47,7 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
 }
 
 export type OverviewResult = {

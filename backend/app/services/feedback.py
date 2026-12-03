@@ -17,6 +17,9 @@ class FeedbackService(BaseModuleService):
     ACTION_RULES = {"确认纠错": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
     NEGATIVE_ACTIONS = ["撤回记录"]
 
+    def edit_modules(self) -> tuple[str, ...]:
+        return (self.MODULE, "annotation")
+
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:

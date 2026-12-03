@@ -3,6 +3,94 @@ from __future__ import annotations
 
 from typing import Any
 
+# 阈值配置的默认内容单独导出，供已有数据库在启动时补齐渠道校准曲线与门槛。
+THRESHOLD_SEED: list[dict[str, Any]] = [
+    {'id': 1,
+     'status': '已确认',
+     'pending': False,
+     'abnormal': False,
+     '配置名称': '邮件校准曲线（76→62）',
+     '阈值参数': '76→62',
+     '生效范围': '邮件',
+     '参数类型': '校准曲线',
+     '来件渠道': '邮件',
+     '校准规则': '76→62',
+     '配套编号': 'PAIR-EMAIL-01',
+     '最后修改': '2026-12-01 09:00:00',
+     '登记编号': 'THRE-0001',
+     '负责人': '配置主管',
+     '附注': '邮件来件的当班校准曲线：原始 76 分校准为 62 分。'},
+    {'id': 2,
+     'status': '已确认',
+     'pending': False,
+     'abnormal': False,
+     '配置名称': '邮件送入门槛 70',
+     '阈值参数': 70,
+     '生效范围': '邮件',
+     '参数类型': '送入门槛',
+     '来件渠道': '邮件',
+     '校准规则': '',
+     '配套编号': 'PAIR-EMAIL-01',
+     '配套校准签名': '1|76→62',
+     '最后修改': '2026-12-01 09:00:00',
+     '登记编号': 'THRE-0002',
+     '负责人': '配置主管',
+     '附注': '与邮件校准曲线同一配套，校准分低于 70 送人工复核。'},
+    {'id': 3,
+     'status': '已确认',
+     'pending': False,
+     'abnormal': False,
+     '配置名称': '通用送入门槛 70',
+     '阈值参数': 70,
+     '生效范围': '通用',
+     '参数类型': '送入门槛',
+     '来件渠道': '通用',
+     '校准规则': '',
+     '配套编号': '',
+     '最后修改': '2026-12-01 09:00:00',
+     '登记编号': 'THRE-0003',
+     '负责人': '配置主管',
+     '附注': '未登记渠道的历史预测以及没有专用门槛的渠道沿用该通用门槛。'},
+]
+
+
+def _is_placeholder(row: dict[str, Any]) -> bool:
+    """老示例数据的占位行：名称/参数/范围都是同一句“阈值配置样例N”。"""
+    name = str(row.get("配置名称") or "")
+    param = str(row.get("阈值参数") or "")
+    scope = str(row.get("生效范围") or "")
+    return (
+        name.startswith("阈值配置样例")
+        and param == name
+        and scope == name
+    )
+
+
+def ensure_threshold_configs(modules: dict[str, list[dict[str, Any]]]) -> bool:
+    """已有数据库里若还没有渠道校准曲线，补上默认三条；返回是否有改动。"""
+    rows = modules.setdefault("threshold", [])
+    has_mail_curve = any(
+        str(row.get("参数类型") or "").strip() == "校准曲线"
+        and "邮件" in str(row.get("来件渠道") or row.get("生效范围") or "")
+        for row in rows
+    )
+    if has_mail_curve:
+        return False
+    if rows and all(_is_placeholder(row) for row in rows):
+        # 老库只有占位记录：整体替换为可用的渠道配置。
+        modules["threshold"] = [dict(row) for row in THRESHOLD_SEED]
+        return True
+    # 用户自建记录（或空表）保留，只追加缺少的默认配置（id 顺延）。
+    next_id = max((int(row.get("id", 0)) for row in rows), default=0) + 1
+    for seed_row in THRESHOLD_SEED:
+        copied = dict(seed_row)
+        copied["id"] = next_id
+        copied["登记编号"] = f"THRE-{next_id:04d}"
+        next_id += 1
+        rows.append(copied)
+    return True
+
+
 SEED_ROWS: dict[str, list[dict[str, Any]]] = {
     "case": [{'id': 1,
   'status': '草稿',
@@ -499,39 +587,8 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
   '登记编号': 'AUDI-0003',
   '负责人': '审计追踪样例3',
   '附注': '审计追踪样例3'}],
-    "threshold": [{'id': 1,
-  'status': '草稿',
-  'pending': True,
-  'abnormal': False,
-  '配置名称': '阈值配置样例1',
-  '阈值参数': '阈值配置样例1',
-  '生效范围': '阈值配置样例1',
-  '最后修改': '阈值配置样例1',
-  '登记编号': 'THRE-0001',
-  '负责人': '阈值配置样例1',
-  '附注': '阈值配置样例1'},
- {'id': 2,
-  'status': '待确认',
-  'pending': True,
-  'abnormal': True,
-  '配置名称': '阈值配置样例2',
-  '阈值参数': '阈值配置样例2',
-  '生效范围': '阈值配置样例2',
-  '最后修改': '阈值配置样例2',
-  '登记编号': 'THRE-0002',
-  '负责人': '阈值配置样例2',
-  '附注': '阈值配置样例2'},
- {'id': 3,
-  'status': '已确认',
-  'pending': False,
-  'abnormal': False,
-  '配置名称': '阈值配置样例3',
-  '阈值参数': '阈值配置样例3',
-  '生效范围': '阈值配置样例3',
-  '最后修改': '阈值配置样例3',
-  '登记编号': 'THRE-0003',
-  '负责人': '阈值配置样例3',
-  '附注': '阈值配置样例3'}],
+    "threshold": [dict(row) for row in THRESHOLD_SEED],
+    "routing": [],
     "retrain": [{'id': 1,
   'status': '草稿',
   'pending': True,

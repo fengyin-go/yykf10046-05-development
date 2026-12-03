@@ -1,4 +1,4 @@
-"""Durable module records; a write transaction holds its snapshot through validation."""
+"""Durable module records; a write transaction stages every touched module and commits together."""
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from app.seed import SEED_ROWS
+from app.seed import SEED_ROWS, ensure_threshold_configs
 
 
 class Store:
@@ -26,24 +26,46 @@ class Store:
                     for name, rows in SEED_ROWS.items()
                 ],
             )
+            # 老库补齐：分流凭据表与按渠道的校准曲线/门槛配置。
+            modules = {
+                name: json.loads(encoded)
+                for name, encoded in db.execute("SELECT name, records FROM modules")
+            }
+            if ensure_threshold_configs(modules):
+                db.execute(
+                    "UPDATE modules SET records=? WHERE name=?",
+                    (json.dumps(modules["threshold"], ensure_ascii=False), "threshold"),
+                )
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def edit(self, *modules):
+        """Open one write transaction; every touched module commits atomically."""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in modules}
+            token = self.active.set((db, records))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for module, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), module),
+                    )
             finally:
                 self.active.reset(token)
+
+    def stage(self, module):
+        """Return the current transaction's copy, pulling in another module if needed."""
+        active = self.active.get()
+        if active:
+            db, records = active
+            if module not in records:
+                records[module] = self.read(db, module)
+            return records[module]
+        return self.rows(module)
 
     @staticmethod
     def read(db, module):
@@ -58,8 +80,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

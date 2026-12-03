@@ -18,6 +18,7 @@ from app.services.source import SourceService
 from app.services.export import ExportService
 from app.services.audit import AuditService
 from app.services.threshold import ThresholdService
+from app.services.routing import RoutingService
 from app.services.retrain import RetrainService
 from app.services.comparison import ComparisonService
 from app.services.tag import TagService
@@ -40,6 +41,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "export": ExportService(),
     "audit": AuditService(),
     "threshold": ThresholdService(),
+    "routing": RoutingService(),
     "retrain": RetrainService(),
     "comparison": ComparisonService(),
     "tag": TagService(),

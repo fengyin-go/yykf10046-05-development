@@ -12,6 +12,7 @@ class BaseModuleService:
     LIST_FIELDS: list[str] = []
     REQUIRED_FIELDS: list[str] = []
     STATUS_ORDER: list[str] = []
+    EXTRA_FIELDS: list[str] = []
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
@@ -27,7 +28,7 @@ class BaseModuleService:
     ) -> tuple[list[dict[str, Any]], int]:
         rows = list(store.rows(self.MODULE))
         for field, expected in (filters or {}).items():
-            if field in self.LIST_FIELDS:
+            if field in self.LIST_FIELDS or field in self.EXTRA_FIELDS:
                 rows = [
                     row for row in rows
                     if expected.casefold() in str(row.get(field, "")).casefold()
@@ -44,6 +45,38 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
+    def update_entry(self, entry_id: int, values: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        """更正记录字段（如案例的收集渠道）；只接受本模块声明的字段。"""
+        with store.edit(*self.edit_modules()):
+            entry = store.find(self.MODULE, entry_id)
+            if entry is None:
+                return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            unknown = [
+                field for field in values
+                if field not in self.LIST_FIELDS
+                and field not in self.EXTRA_FIELDS
+                and field not in ("status",)
+            ]
+            if unknown:
+                return None, f"字段不可更正：{'、'.join(unknown)}"
+            missing = [
+                field for field in self.REQUIRED_FIELDS
+                if field in values and not str(values.get(field) or "").strip()
+            ]
+            if missing:
+                return None, f"必填字段不能清空：{'、'.join(missing)}"
+            for field in [*self.LIST_FIELDS, *self.EXTRA_FIELDS]:
+                if field in values:
+                    entry[field] = values[field]
+            if self.REQUIRED_FIELDS:
+                still_missing = [
+                    field for field in self.REQUIRED_FIELDS
+                    if not str(entry.get(field) or "").strip()
+                ]
+                if still_missing:
+                    return None, f"缺少必填字段：{'、'.join(still_missing)}"
+            return entry, f"{self.ENTITY}已更正"
+
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         with store.edit(self.MODULE):
             return self._create_entry(values)
@@ -58,6 +91,9 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        for field, value in values.items():
+            if field in self.EXTRA_FIELDS:
+                entry[field] = value
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
@@ -65,8 +101,12 @@ class BaseModuleService:
         return entry, []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
+        with store.edit(*self.edit_modules()):
             return self._run_action(entry_id, action)
+
+    def edit_modules(self) -> tuple[str, ...]:
+        """本模块动作为一次提交的模块集合；子类在会联动写入时覆盖。"""
+        return (self.MODULE,)
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
